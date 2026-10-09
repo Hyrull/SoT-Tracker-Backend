@@ -3,3 +3,6 @@ node_modules
 cloudflared
 cloudflared.deb
 src/exampleData.json
+
+trimUserDb.js
+backupDb.js
