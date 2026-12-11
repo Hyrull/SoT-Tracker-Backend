@@ -4,21 +4,21 @@ import pkg from 'jsonwebtoken'
 const { sign } = pkg
 import User from '../models/user.js'
 import UserData from '../models/userData.js'
+import { validateSignup, validateLogin } from '../lib/validation.js'
 
 export async function signup(req, res) {
-  const passwordRegex = /^(?=.*[A-Z])(?=.*\d).{6,}$/
-
-  if (!passwordRegex.test(req.body.password)) {
-    return res.status(400).json({ message: 'Password must contain at least one capitalized character, one number and six characters.' })
+  const { value, error: validationError } = validateSignup(req.body)
+  if (validationError) {
+    return res.status(400).json({ message: validationError })
   }
 
   try {
-    const hashedPassword = await hash(req.body.password, 10)
+    const hashedPassword = await hash(value.password, 10)
 
     // Creating the user object
     const user = new User({
-      nickname: req.body.nickname,
-      email: req.body.email,
+      nickname: value.nickname,
+      email: value.email,
       password: hashedPassword,
       createdAt: new Date().toISOString()
     })
@@ -42,15 +42,20 @@ export async function signup(req, res) {
 
 // LOGIN
 export async function login(req, res) {
+  const { value, error: validationError } = validateLogin(req.body)
+  if (validationError) {
+    return res.status(400).json({ message: validationError })
+  }
+
   try {
     // Find user through email check
-    const user = await User.findOne({ email: String(req.body.email) })    
+    const user = await User.findOne({ email: value.email })
     if (!user) {
       return res.status(401).json({ message: 'User not found!' })
     }    
 
     // Checking the password
-    const validPassword = await compare(req.body.password, user.password)
+    const validPassword = await compare(value.password, user.password)
     if (!validPassword) {
       return res.status(401).json({ message: 'Incorrect email and/or password!' });
     }
