@@ -1,0 +1,15 @@
+# Live reload for local work, on top of the normal file:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+services:
+  sot-tracker:
+    working_dir: /usr/src/app
+    environment:
+      - NODE_ENV=development
+    volumes:
+      - ./:/usr/src/app:delegated
+      - sot-tracker_nodemodules:/usr/src/app/node_modules
+    command: node --watch server.js
+
+volumes:
+  sot-tracker_nodemodules:
+    name: sot-tracker_nodemodules
