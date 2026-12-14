@@ -18,6 +18,23 @@ const factionOrder = [
   'Flameheart',
 ]
 
+// --- unlocks index ---
+// unlocks.json never changes at runtime, so each of its emblem arrays gets indexed by DisplayName once (on first use)
+// instead of being searched emblem by emblem on every refresh. First entry wins, same as the old .find().
+const unlockIndexes = new WeakMap()
+const getUnlockIndex = (unlockEmblems) => {
+  let index = unlockIndexes.get(unlockEmblems)
+  if (!index) {
+    index = new Map()
+    for (const unlock of unlockEmblems) {
+      if (!index.has(unlock.DisplayName)) index.set(unlock.DisplayName, unlock)
+    }
+    unlockIndexes.set(unlockEmblems, index)
+  }
+  return index
+}
+// ----------------------
+
 // --- Trimming  ---
 const cleanEmblem = (e) => {
   const cleaned = {};
@@ -86,21 +103,8 @@ const trimSoTData = (data) => {
 // ------------------------
 
 export async function emblemUpdate(ratToken) {
-  let data
-
-  // using try/catch now because their api is sometimes down (would you believe that)
-  try {
-    data = await fetchReputationData(ratToken)
-  } catch (error) {
-    if (error.response && error.response.status >= 500) {
-      console.warn('Sea of Thieves API is down (5xx).')
-      
-      const sotError = new Error('SoT API Down')
-      sotError.statusCode = 503
-      throw sotError
-    }
-    throw error
-  }
+  // their api is sometimes down (would you believe that). fetchReputationData turns timeouts/5xx into a { statusCode: 503 } error for us
+  const data = await fetchReputationData(ratToken)
 
   if (!data || Object.keys(data).length === 0) {
     throw new Error('No commendation data returned.')
@@ -112,8 +116,9 @@ export async function emblemUpdate(ratToken) {
   // 2. Merge clean data with unlocks.json
   const mergeEmblems = (objValue, srcValue) => {
     if (Array.isArray(objValue) && Array.isArray(srcValue)) {
+      const unlockIndex = getUnlockIndex(srcValue)
       return objValue.map(emblem => {
-        const match = srcValue.find(e => e.DisplayName === emblem.DisplayName)
+        const match = unlockIndex.get(emblem.DisplayName)
         return match ? { ...emblem, ...match } : emblem
       })
     }
