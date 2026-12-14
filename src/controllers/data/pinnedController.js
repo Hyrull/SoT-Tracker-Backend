@@ -1,26 +1,35 @@
 import { logger } from '../../lib/logger.js'
+import { validatePinned } from '../../lib/validation.js'
 import UserData from '../../models/userData.js'
+
+const PINNED_MAX = 500 // one account can't grow its document forever
+const FACTION_REGEX = /^\w+$/ // faction keys are used in a projection path below, so keep them boring
+
+// is this emblem really in the user's data? covers the shapes trimSoTData can produce
+const emblemExists = (factionData, emblem, campaign) => {
+  if (!factionData) return false
+
+  let emblems
+  if (campaign) emblems = factionData.Campaigns?.[campaign]?.Emblems
+  else emblems = Array.isArray(factionData.Emblems) ? factionData.Emblems : factionData.Emblems?.Emblems
+
+  return Array.isArray(emblems) && emblems.some(e => e.DisplayName === emblem)
+}
 
 // fetching pins
 export const getPinned = async (req, res) => {
   try {
-    const user = await UserData.findOne({ userId: req.auth.userId })
+    const user = await UserData.findOne({ userId: req.auth.userId }).select('pinned').lean()
 
     if (!user) {
       return res.status(404).json({ error: 'User not found' })
     }
-    
-    // for existing users where pinned doesn't exist yet
-    if (!user.pinned) {
-      user.pinned = []
-      await user.save()
-    }
 
-    // Pinned section found but it's empty.
-    if (user.pinned.length === 0) {
+    // Pinned section missing (older accounts) or empty.
+    if (!user.pinned || user.pinned.length === 0) {
       return res.status(204).send() // No content
     }
-    
+
     res.status(200).json({ pinned: user.pinned })
   } catch (error) {
     logger.error('Error fetching pinned:', error)
@@ -35,46 +44,64 @@ export const getPinned = async (req, res) => {
 
 export const addPinned = async (req, res) => {
   try {
-    const { faction, emblem, campaign } = req.body
-
-    // Checking the req has all the required fields
-    if (!faction || !emblem) {
-      return res.status(400).json({ 
-          error: 'Missing required fields!' 
-      })
+    // Checking the req has all the required fields and that they're sane
+    const { value, error: validationError } = validatePinned(req.body)
+    if (validationError) {
+      return res.status(400).json({ error: validationError })
     }
-    const user = await UserData.findOne({ userId: req.auth.userId })
+    const { faction, emblem, campaign } = value
+
+    if (!FACTION_REGEX.test(faction)) {
+      return res.status(400).json({ error: 'Invalid field: faction.' })
+    }
+
+    // only load the one faction we need, sotData is a mess
+    const user = await UserData.findOne({ userId: req.auth.userId }).select({ [`sotData.${faction}`]: 1 }).lean()
 
     if (!user) {
       return res.status(404).json({ error: 'User not found' })
     }
-    
-    // Creating the pinned section if there's none
-    if (!user.pinned) {
-      user.pinned = []
+
+    if (!emblemExists(user.sotData?.[faction], emblem, campaign)) {
+      return res.status(404).json({ error: 'This commendation was not found in your data.' })
     }
-    
-    const exists = user.pinned.some(p =>
-      p.faction === faction &&
-      p.emblem === emblem &&
-      p.campaign === campaign
+
+    // campaign is left out of the object when there's none, same as before (the frontend compares it strictly)
+    const pin = { faction, emblem, ...(campaign && { campaign }) }
+
+    // One atomic write instead of read -> push -> save, so two fast requests can't overwrite each other
+    const updated = await UserData.findOneAndUpdate(
+      {
+        userId: req.auth.userId,
+        pinned: { $not: { $elemMatch: { faction, emblem, campaign: campaign || null } } },
+        [`pinned.${PINNED_MAX - 1}`]: { $exists: false }
+      },
+      { $push: { pinned: pin } },
+      { new: true, projection: { pinned: 1 }, lean: true }
     )
 
-    if (exists) {
-      return res.status(409).json({ 
+    if (!updated) {
+      // filter didn't match: either already pinned or the list is full
+      const current = await UserData.findOne({ userId: req.auth.userId }).select('pinned').lean()
+      if (!current) {
+        return res.status(404).json({ error: 'User not found' })
+      }
+
+      const pinned = current.pinned || []
+      if (pinned.length >= PINNED_MAX) {
+        return res.status(400).json({ error: `You can't pin more than ${PINNED_MAX} commendations.` })
+      }
+
+      return res.status(409).json({
         error: 'This commendation is already pinned',
-        pinned: user.pinned 
+        pinned
       })
     }
 
-    user.pinned.push({ faction, emblem, campaign })
-    await user.save()
-    
-    
     // 201 = Created
-    res.status(201).json({ 
+    res.status(201).json({
       message: 'Commendation pinned successfully',
-      pinned: user.pinned 
+      pinned: updated.pinned
     })
   } catch(error) {
     logger.error('Error adding pinned:', error)
@@ -87,59 +114,45 @@ export const addPinned = async (req, res) => {
 
 export const removePinned = async (req, res) => {
   try {
-    const { faction, emblem, campaign } = req.body
-
     // Validate required fields - now requires the name
-    if (!emblem) {
-      return res.status(400).json({ 
-        error: 'Missing required field: emblem is required' 
-      })
+    const { value, error: validationError } = validatePinned(req.body, { requireFaction: false })
+    if (validationError) {
+      return res.status(400).json({ error: validationError })
     }
-
-    const user = await UserData.findOne({ userId: req.auth.userId })
-    
-    if (!user) {
-      return res.status(404).json({ error: 'User not found' })
-    }
-
-    // failproof if user has no pinned section (even if empty)
-    if (!user.pinned) {
-      user.pinned = []
-    }
-
-    // this'll come in handy - we'll check the before/after length to verify
-    const initialLength = user.pinned.length
+    const { faction, emblem, campaign } = value
 
     // If faction/campaign provided, match exactly (backward compatibility)
     // Otherwise, match only by emblem name
-    if (faction) {
-      user.pinned = user.pinned.filter(p =>
-        !(p.faction === faction &&
-          p.emblem === emblem &&
-          p.campaign === campaign)
-      )
-    } else {
-      // Match only by emblem name
-      user.pinned = user.pinned.filter(p => p.emblem !== emblem)
-    }
+    const match = faction
+      ? { faction, emblem, campaign: campaign || null } // null matches a pin saved without a campaign
+      : { emblem }
 
-    // Check if anything was actually removed
-    if (user.pinned.length === initialLength) {
-          // 404: Not found - item didn't exist
-      return res.status(404).json({ 
+    // Same idea as addPinned: the filter only matches if there's something to remove, $pull does it atomically
+    const updated = await UserData.findOneAndUpdate(
+      { userId: req.auth.userId, pinned: { $elemMatch: match } },
+      { $pull: { pinned: match } },
+      { new: true, projection: { pinned: 1 }, lean: true }
+    )
+
+    if (!updated) {
+      const current = await UserData.findOne({ userId: req.auth.userId }).select('pinned').lean()
+      if (!current) {
+        return res.status(404).json({ error: 'User not found' })
+      }
+
+      // 404: Not found - item didn't exist
+      return res.status(404).json({
         error: 'Pinned commendation not found',
-        pinned: user.pinned 
+        pinned: current.pinned || []
       })
     }
 
-    await user.save()
-
-    res.status(200).json({ 
+    res.status(200).json({
       message: 'Commendation unpinned successfully',
-      pinned: user.pinned 
+      pinned: updated.pinned
     })
-    } catch(error) {
-      logger.error("Error removing pinned: " + error)
+  } catch(error) {
+    logger.error('Error removing pinned:', error)
     res.status(500).json({ error: 'Internal server error' })
   }
 }

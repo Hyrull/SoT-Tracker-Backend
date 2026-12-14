@@ -3,6 +3,7 @@ const PASSWORD_REGEX = /^(?=.*[A-Z])(?=.*\d).{6,}$/
 const NICKNAME_MAX = 32
 const EMAIL_MAX = 254
 const PASSWORD_MAX_BYTES = 72 // bcrypt silently truncates beyond this
+const PIN_FIELD_MAX = 100 // longest emblem name today is ~55 chars, campaign keys ~30
 
 const isString = (v) => typeof v === 'string'
 
@@ -46,4 +47,19 @@ export function validateLogin(body) {
   }
 
   return { value: { email: email.value, password: body.password } }
+}
+
+// pinned body: emblem always required, faction only when adding. campaign is optional and left out entirely when empty
+export function validatePinned(body, { requireFaction = true } = {}) {
+  if (!body || typeof body !== 'object') return { error: 'Invalid request body.' }
+
+  const { faction, emblem, campaign } = body
+  const isValid = (v) => isString(v) && v.length > 0 && v.length <= PIN_FIELD_MAX
+
+  if (!isValid(emblem)) return { error: 'Missing or invalid field: emblem is required.' }
+  if (faction !== undefined && faction !== null && !isValid(faction)) return { error: 'Invalid field: faction.' }
+  if (requireFaction && !isValid(faction)) return { error: 'Missing required fields!' }
+  if (campaign !== undefined && campaign !== null && !isValid(campaign)) return { error: 'Invalid field: campaign.' }
+
+  return { value: { faction: faction || undefined, emblem, campaign: campaign || undefined } }
 }
