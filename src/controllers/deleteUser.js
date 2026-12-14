@@ -13,28 +13,26 @@ export const deleteUser = async (req, res) => {
       return res.status(404).json({ message: 'User not found.' })
     }
 
-    if (!req.body.password) {
+    // typeof check: bcrypt's compare throws on anything that isn't a string
+    const password = req.body?.password
+    if (typeof password !== 'string' || !password) {
       return res.status(400).json({ message: 'You must enter a password for this operation.' });
     }
 
-    const validPassword = await compare(req.body.password, deletingUserProfile.password)
+    const validPassword = await compare(password, deletingUserProfile.password)
     if (!validPassword) {
       return res.status(401).json({ message: 'Incorrect password!' })
     }
 
-
-    const deletingUserData = await UserData.findOne({ userId: req.auth.userId })
-
-    if (!deletingUserData) {
-      return res.status(404).json({ message: 'User data not found' })
-    }
-
-    await deletingUserProfile.deleteOne(), deletingUserData.deleteOne()
+    // Data first, then the account. If something fails in between, the account still exists so the user can simply retry.
+    // No 404 when the data doc is missing (half-created account): deleteOne just does nothing and the account still goes away.
+    await UserData.deleteOne({ userId: req.auth.userId })
+    await deletingUserProfile.deleteOne()
 
     res.status(200).json({ message: 'User and user data successfully deleted.' })
 
   } catch (error) {
     logger.error("Couldn't delete user account: ", error)
-    res.status(500).json({ message: `Error deleting user's data: ${error}` })
+    res.status(500).json({ message: 'Error deleting your account.' })
   }
 }
