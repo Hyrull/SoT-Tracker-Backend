@@ -48,11 +48,12 @@ const userDataSchema = Schema({
         type: Date,
         required: true,
     },
-    changesSinceLastUpdate: {
-        type: Map,
-        of: String,
-        required: false,
-    }
+    // Unused: nothing reads or writes this. Kept for the idea of a "what changed since last refresh" diff
+    // changesSinceLastUpdate: {
+    //     type: Map,
+    //     of: String,
+    //     required: false,
+    // }
 })
 
 export default model('UserData', userDataSchema)
