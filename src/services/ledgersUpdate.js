@@ -20,6 +20,7 @@ async function withRetry(fn, faction, retries = 3) {
     } catch (err) {
       lastErr = err
       if (i === retries - 1) break
+      if (err.type === 'InvalidRatToken') break // an expired token won't fix itself
 
       const jitter = 200 + Math.random() * 400   // 200–600ms
       await new Promise(res => setTimeout(res, jitter))
