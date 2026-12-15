@@ -19,8 +19,8 @@
     "express": "^4.21.2",
     "jsonwebtoken": "^9.0.2",
     "lodash": "^4.17.21",
-    "mongoose": "^8.9.2",
-    "mongoose-unique-validator": "^5.0.1",
+    "mongoose": "^9.13.5",
+    "mongoose-unique-validator": "^6.1.1",
     "nodemon": "^3.1.10"
   }
 }

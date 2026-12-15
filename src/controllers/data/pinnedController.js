@@ -77,7 +77,7 @@ export const addPinned = async (req, res) => {
         [`pinned.${PINNED_MAX - 1}`]: { $exists: false }
       },
       { $push: { pinned: pin } },
-      { new: true, projection: { pinned: 1 }, lean: true }
+      { returnDocument: 'after', projection: { pinned: 1 }, lean: true }
     )
 
     if (!updated) {
@@ -131,7 +131,7 @@ export const removePinned = async (req, res) => {
     const updated = await UserData.findOneAndUpdate(
       { userId: req.auth.userId, pinned: { $elemMatch: match } },
       { $pull: { pinned: match } },
-      { new: true, projection: { pinned: 1 }, lean: true }
+      { returnDocument: 'after', projection: { pinned: 1 }, lean: true }
     )
 
     if (!updated) {
